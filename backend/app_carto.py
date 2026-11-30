@@ -3393,113 +3393,382 @@ def update_features_for_layer(layer_id):
         json.loads(json.dumps(updated_data, default=str))
     )
     
-@app.route('/api/delete_features_for_layer/<layer_id>', methods=['POST'])
+#@app.route('/api/delete_features_for_layer/<layer_id>', methods=['POST'])
+#@valid_token_required
+#@check_authorization(['GET_REF_LAYER', 'EDIT_REF_LAYER'])
+#def delete_features_for_layer(layer_id):
+#    """ Supprime un objet dans la table correspondant à layer id
+#    puis retourne True si pas de prolbème rencontré
+#    -------
+#        Boolean
+#    """
+#
+#    # Récupération et contrôle de la liste des layer_id 
+#    # auquel l'utilisateur à les droits d'accès
+#    token  = request.cookies.get('token')
+#    role = Role.query.filter(Role.role_token == token).one()
+#    authorization_constraints = role.get_authorization_constraints('EDIT_REF_LAYER')
+#    if authorization_constraints is not None:
+#        if int(layer_id) not in authorization_constraints:
+#            return jsonify({
+#                        "status": "error",
+#                        "message": "[Erreur 403-4] - L'utilisateur ne possède pas l'autorisation de modification sur la couche layer_id=" + str(layer_id)
+#                    }), 403
+#        
+#    feature_data = request.json
+#
+#    layer = Layer.query.get(layer_id)
+#    layer_schema = LayerSchema().dump(layer)
+#
+#    # Récupération de l'utilisateur courrant
+#    token = request.cookies.get('token')
+#    try:
+#        role = Role.query.filter(Role.role_token == token).one()
+#    except Exception as error:
+#        return jsonify({
+#            'status': 'error',
+#            'message': """[Erreur] Aucun role associé au token - {}""".format(error)
+#        }), 520
+#
+#    primary_key = get_primary_key_of_layer(layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
+#
+#    # Récupération des valeurs actuelle (pour log)
+#    previous_data_statement = """
+#        SELECT * FROM {}.{}
+#        WHERE {} = {}
+#    """.format(
+#        layer_schema["layer_schema_name"], 
+#        layer_schema["layer_table_name"],
+#        primary_key["attname"],
+#        feature_data[primary_key["attname"]]
+#    )
+#    with db_sig.connect() as conn:
+#        previous_data = conn.execute(text(previous_data_statement)).fetchone()._asdict()
+#    
+#
+#    delete_statement = """
+#        DELETE FROM {}.{} WHERE {} = {};
+#    """.format(
+#        layer_schema["layer_schema_name"], 
+#        layer_schema["layer_table_name"],
+#        primary_key["attname"],
+#        feature_data[primary_key["attname"]]
+#    )
+#
+#    try :
+#        with db_sig.connect() as conn:
+#            conn.execute(text(delete_statement))
+#            conn.commit()
+#
+#        # Suppression des fichiers potentiellement join
+#        dest_dir = os.path.join(app.config['UPLOAD_FOLDER'],layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
+#        if layer_schema["layer_media_fields"] is not None :
+#            for layer_media_field in layer_schema["layer_media_fields"]:
+#                if previous_data[layer_media_field] is not None:
+#                    tmp_previous_filename = previous_data[layer_media_field].split(">")
+#                    if len(tmp_previous_filename) > 0 :
+#                        previous_file_name = tmp_previous_filename[1].replace("</a", "")
+#
+#                        # Suppression de l'ancien fichier si il existe sur le serveur
+#                        if os.path.exists(os.path.join(dest_dir, previous_file_name)) :
+#                            os.remove(os.path.join(dest_dir, previous_file_name)) 
+#
+#
+#    except Exception as error:
+#        return jsonify({
+#            "status": "error",
+#            'message': """Erreur lors de la supression de la données en base' 
+#                Veuillez contacter l'administrateur afin de contrôler la configuration de la couche {}.{} - {}
+#                """.format(layer_schema["layer_schema_name"], layer_schema["layer_table_name"], error)
+#        }), 404
+#
+#    logs = Logs(
+#        log_id = None,
+#        log_date = datetime.now(),
+#        log_type = "Layer edition - DELETE",
+#        role_id = role.role_id,
+#        role = role,
+#        log_data = {
+#            "layer_id" : layer_id,
+#            "layer_schema_name" : layer_schema["layer_schema_name"],
+#            "layer_table_name" : layer_schema["layer_table_name"],
+#            "deleted_data" : json.loads(json.dumps(previous_data, default=str))
+#        }
+#    )
+#
+#    db_app.session.add(logs)
+#    db_app.session.commit()
+#
+#    return {"statut": True}
+
+@app.route('/api/delete_features_for_layer/<int:layer_id>', methods=['POST'])
 @valid_token_required
 @check_authorization(['GET_REF_LAYER', 'EDIT_REF_LAYER'])
 def delete_features_for_layer(layer_id):
-    """ Supprime un objet dans la table correspondant à layer id
-    puis retourne True si pas de prolbème rencontré
-    -------
-        Boolean
-    """
+    """Supprime un objet de la couche, journalise l'opération et retire ses médias."""
 
-    # Récupération et contrôle de la liste des layer_id 
-    # auquel l'utilisateur à les droits d'accès
-    token  = request.cookies.get('token')
+    token = request.cookies.get("token")
     role = Role.query.filter(Role.role_token == token).one()
-    authorization_constraints = role.get_authorization_constraints('EDIT_REF_LAYER')
-    if authorization_constraints is not None:
-        if int(layer_id) not in authorization_constraints:
-            return jsonify({
-                        "status": "error",
-                        "message": "[Erreur 403-4] - L'utilisateur ne possède pas l'autorisation de modification sur la couche layer_id=" + str(layer_id)
-                    }), 403
-        
-    feature_data = request.json
 
-    layer = Layer.query.get(layer_id)
-    layer_schema = LayerSchema().dump(layer)
-
-    # Récupération de l'utilisateur courrant
-    token = request.cookies.get('token')
-    try:
-        role = Role.query.filter(Role.role_token == token).one()
-    except Exception as error:
-        return jsonify({
-            'status': 'error',
-            'message': """[Erreur] Aucun role associé au token - {}""".format(error)
-        }), 520
-
-    primary_key = get_primary_key_of_layer(layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
-
-    # Récupération des valeurs actuelle (pour log)
-    previous_data_statement = """
-        SELECT * FROM {}.{}
-        WHERE {} = {}
-    """.format(
-        layer_schema["layer_schema_name"], 
-        layer_schema["layer_table_name"],
-        primary_key["attname"],
-        feature_data[primary_key["attname"]]
+    # Vérifier les contraintes d'édition sur cette couche.
+    authorization_constraints = role.get_authorization_constraints(
+        "EDIT_REF_LAYER"
     )
-    with db_sig.connect() as conn:
-        previous_data = conn.execute(text(previous_data_statement)).fetchone()._asdict()
-    
-
-    delete_statement = """
-        DELETE FROM {}.{} WHERE {} = {};
-    """.format(
-        layer_schema["layer_schema_name"], 
-        layer_schema["layer_table_name"],
-        primary_key["attname"],
-        feature_data[primary_key["attname"]]
-    )
-
-    try :
-        with db_sig.connect() as conn:
-            conn.execute(text(delete_statement))
-            conn.commit()
-
-        # Suppression des fichiers potentiellement join
-        dest_dir = os.path.join(app.config['UPLOAD_FOLDER'],layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
-        if layer_schema["layer_media_fields"] is not None :
-            for layer_media_field in layer_schema["layer_media_fields"]:
-                if previous_data[layer_media_field] is not None:
-                    tmp_previous_filename = previous_data[layer_media_field].split(">")
-                    if len(tmp_previous_filename) > 0 :
-                        previous_file_name = tmp_previous_filename[1].replace("</a", "")
-
-                        # Suppression de l'ancien fichier si il existe sur le serveur
-                        if os.path.exists(os.path.join(dest_dir, previous_file_name)) :
-                            os.remove(os.path.join(dest_dir, previous_file_name)) 
-
-
-    except Exception as error:
+    if (
+        authorization_constraints is not None
+        and layer_id not in authorization_constraints
+    ):
         return jsonify({
             "status": "error",
-            'message': """Erreur lors de la supression de la données en base' 
-                Veuillez contacter l'administrateur afin de contrôler la configuration de la couche {}.{} - {}
-                """.format(layer_schema["layer_schema_name"], layer_schema["layer_table_name"], error)
+            "message": (
+                "[Erreur 403-4] - L'utilisateur ne possède pas "
+                f"l'autorisation de modification sur la couche layer_id={layer_id}"
+            ),
+        }), 403
+
+    feature_data = request.get_json(silent=True)
+    if not isinstance(feature_data, dict):
+        return jsonify({
+            "status": "error",
+            "message": "Le corps de la requête doit être un objet JSON",
+        }), 400
+
+    layer = db_app.session.get(Layer, layer_id)
+    if layer is None:
+        return jsonify({
+            "status": "error",
+            "message": "Couche introuvable",
         }), 404
 
-    logs = Logs(
-        log_id = None,
-        log_date = datetime.now(),
-        log_type = "Layer edition - DELETE",
-        role_id = role.role_id,
-        role = role,
-        log_data = {
-            "layer_id" : layer_id,
-            "layer_schema_name" : layer_schema["layer_schema_name"],
-            "layer_table_name" : layer_schema["layer_table_name"],
-            "deleted_data" : json.loads(json.dumps(previous_data, default=str))
-        }
-    )
+    layer_schema = LayerSchema().dump(layer)
+    schema_name = layer_schema["layer_schema_name"]
+    table_name = layer_schema["layer_table_name"]
 
-    db_app.session.add(logs)
-    db_app.session.commit()
+    def quote_identifier(identifier):
+        """Échappe un identifiant SQL ; les identifiants ne sont pas bindables."""
+        if not isinstance(identifier, str) or not identifier:
+            raise ValueError("Identifiant SQL invalide")
+        return '"' + identifier.replace('"', '""') + '"'
 
-    return {"statut": True}
+    try:
+        table_sql = (
+            f"{quote_identifier(schema_name)}."
+            f"{quote_identifier(table_name)}"
+        )
+    except ValueError as error:
+        return jsonify({
+            "status": "error",
+            "message": str(error),
+        }), 400
+
+    # Lire la définition de la clé primaire avec des paramètres.
+    # Cette route ne prend en charge qu'une clé primaire simple.
+    primary_key_query = text("""
+        SELECT
+            kcu.column_name,
+            columns.data_type,
+            columns.udt_name
+        FROM information_schema.table_constraints AS constraints
+        JOIN information_schema.key_column_usage AS kcu
+          ON kcu.constraint_catalog = constraints.constraint_catalog
+         AND kcu.constraint_schema = constraints.constraint_schema
+         AND kcu.constraint_name = constraints.constraint_name
+         AND kcu.table_schema = constraints.table_schema
+         AND kcu.table_name = constraints.table_name
+        JOIN information_schema.columns AS columns
+          ON columns.table_schema = kcu.table_schema
+         AND columns.table_name = kcu.table_name
+         AND columns.column_name = kcu.column_name
+        WHERE constraints.constraint_type = 'PRIMARY KEY'
+          AND constraints.table_schema = :schema_name
+          AND constraints.table_name = :table_name
+        ORDER BY kcu.ordinal_position
+    """)
+
+    try:
+        with db_sig.connect() as conn:
+            primary_key_columns = conn.execute(
+                primary_key_query,
+                {
+                    "schema_name": schema_name,
+                    "table_name": table_name,
+                },
+            ).mappings().all()
+    except SQLAlchemyError:
+        app.logger.exception(
+            "Impossible de déterminer la clé primaire de la couche %s",
+            layer_id,
+        )
+        return jsonify({
+            "status": "error",
+            "message": "Impossible de déterminer la clé primaire de la couche",
+        }), 500
+
+    if not primary_key_columns:
+        return jsonify({
+            "status": "error",
+            "message": "Aucune clé primaire trouvée pour cette couche",
+        }), 400
+
+    if len(primary_key_columns) != 1:
+        return jsonify({
+            "status": "error",
+            "message": "Les clés primaires composites ne sont pas prises en charge",
+        }), 400
+
+    primary_key = primary_key_columns[0]
+    primary_key_name = primary_key["column_name"]
+
+    if primary_key_name not in feature_data:
+        return jsonify({
+            "status": "error",
+            "message": f"Clé primaire manquante : {primary_key_name}",
+        }), 400
+
+    primary_key_value = feature_data[primary_key_name]
+    if primary_key_value is None or isinstance(primary_key_value, bool):
+        return jsonify({
+            "status": "error",
+            "message": "Valeur de clé primaire invalide",
+        }), 400
+
+    # Convertir la clé vers le type de la colonne avant de la binder.
+    if primary_key["data_type"] in ("smallint", "integer", "bigint"):
+        try:
+            primary_key_value = int(primary_key_value)
+        except (TypeError, ValueError):
+            return jsonify({
+                "status": "error",
+                "message": "La clé primaire doit être un entier",
+            }), 400
+
+    elif primary_key["udt_name"] == "uuid":
+        try:
+            primary_key_value = str(uuid.UUID(str(primary_key_value)))
+        except (ValueError, TypeError, AttributeError):
+            return jsonify({
+                "status": "error",
+                "message": "La clé primaire doit être un UUID valide",
+            }), 400
+
+    try:
+        primary_key_sql = quote_identifier(primary_key_name)
+    except ValueError as error:
+        return jsonify({
+            "status": "error",
+            "message": str(error),
+        }), 400
+
+    delete_statement = text(f"""
+        DELETE FROM {table_sql}
+        WHERE {primary_key_sql} = :primary_key_value
+        RETURNING *
+    """)
+
+    try:
+        # Retourne les anciennes valeurs de la ligne supprimée.
+        with db_sig.begin() as conn:
+            deleted_row = conn.execute(
+                delete_statement,
+                {"primary_key_value": primary_key_value},
+            ).mappings().one_or_none()
+
+        if deleted_row is None:
+            return jsonify({
+                "status": "error",
+                "message": "Objet introuvable",
+            }), 404
+
+        deleted_data = dict(deleted_row)
+
+    except SQLAlchemyError:
+        app.logger.exception(
+            "Erreur lors de la suppression dans la couche %s",
+            layer_id,
+        )
+        return jsonify({
+            "status": "error",
+            "message": "Erreur lors de la suppression des données en base",
+        }), 500
+
+    # Retirer les médias après la réussite de la suppression en base.
+    media_dir = os.path.abspath(os.path.join(
+        app.config["UPLOAD_FOLDER"],
+        schema_name,
+        table_name,
+    ))
+
+    media_fields = layer_schema.get("layer_media_fields") or []
+    for media_field in media_fields:
+        stored_value = deleted_data.get(media_field)
+        if not stored_value:
+            continue
+
+        # La valeur stockée est un lien HTML. On récupère son texte,
+        # puis on réduit le résultat à un nom de fichier.
+        match = re.search(
+            r"<a\b[^>]*>(.*?)</a\s*>",
+            str(stored_value),
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if not match:
+            continue
+
+        filename = secure_filename(html.unescape(match.group(1)).strip())
+        if not filename:
+            continue
+
+        media_path = os.path.abspath(os.path.join(media_dir, filename))
+
+        # Défense supplémentaire : le chemin doit rester dans media_dir.
+        if os.path.commonpath([media_dir, media_path]) != media_dir:
+            app.logger.warning(
+                "Chemin de média hors du répertoire autorisé : %s",
+                media_path,
+            )
+            continue
+
+        try:
+            if os.path.isfile(media_path):
+                os.remove(media_path)
+        except OSError:
+            # La ligne est déjà supprimée : signaler le problème dans les logs,
+            # sans faire croire au client que la suppression SQL a échoué.
+            app.logger.exception(
+                "Impossible de supprimer le média %s",
+                media_path,
+            )
+
+    # La base SIG et la base applicative sont distinctes : le DELETE et
+    # l'écriture du journal ne peuvent pas être dans une seule transaction.
+    try:
+        log_entry = Logs(
+            log_id=None,
+            log_date=datetime.now(),
+            log_type="Layer edition - DELETE",
+            role_id=role.role_id,
+            role=role,
+            log_data={
+                "layer_id": layer_id,
+                "layer_schema_name": schema_name,
+                "layer_table_name": table_name,
+                "deleted_data": json.loads(
+                    json.dumps(deleted_data, default=str)
+                ),
+            },
+        )
+        db_app.session.add(log_entry)
+        db_app.session.commit()
+    except SQLAlchemyError:
+        db_app.session.rollback()
+        app.logger.exception(
+            "Suppression effectuée, mais échec de journalisation "
+            "pour la couche %s",
+            layer_id,
+        )
+
+    # Préserve le format de réponse utilisé par l'ancienne route.
+    return jsonify({"statut": True})
 
 # Déclaration d'une fonction de contrôle de l'extension du fichier uploadé
 def allowed_file(filename):
