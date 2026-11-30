@@ -15,6 +15,7 @@ from functools import wraps
 from werkzeug.utils import secure_filename
 import shutil 
 import html
+import uuid
 import urllib.parse
 
 from .models import Role, VLayerList, Layer, BibStatusType, VRegneList, VGroupTaxoList, BibCommune, BibMeshScale, BibGroupStatus, ImportedLayer, Logs, Project, BibAuthorization, Group, GroupAuthorization
@@ -2636,219 +2637,761 @@ def get_primary_key_of_layer(layer_schema_name, layer_table_name):
 
     return primary_key[0] # Exemple : { 'attname': 'id', 'data_type': 'integer'}
 
-@app.route('/api/update_features_for_layer/<layer_id>', methods=['POST'])
+#@app.route('/api/update_features_for_layer/<layer_id>', methods=['POST'])
+#@valid_token_required
+#@check_authorization(['GET_REF_LAYER', 'EDIT_REF_LAYER'])
+#def update_features_for_layer(layer_id):
+#    """ Ecrit les données dans la table correspondant à layer id
+#    puis retourn les données tel qu'elles ont été enregistrées
+#    Returns
+#    -------
+#        Array<GEOJSON>
+#    """
+#
+#    # Récupération et contrôle de la liste des layer_id 
+#    # auquel l'utilisateur à les droits d'accès
+#    token  = request.cookies.get('token')
+#    role = Role.query.filter(Role.role_token == token).one()
+#    authorization_constraints = role.get_authorization_constraints('EDIT_REF_LAYER')
+#    if authorization_constraints is not None:
+#        if int(layer_id) not in authorization_constraints:
+#            return jsonify({
+#                        "status": "error",
+#                        "message": "[Erreur 403-4] - L'utilisateur ne possède pas l'autorisation de modification sur la couche layer_id=" + str(layer_id)
+#                    }), 403
+#
+#    feature_data = request.json
+#
+#    layer = Layer.query.get(layer_id)
+#    layer_schema = LayerSchema().dump(layer)
+#
+#    # Récupération de l'utilisateur courrant
+#    token = request.cookies.get('token')
+#    try:
+#        role = Role.query.filter(Role.role_token == token).one()
+#    except Exception as error:
+#        return jsonify({
+#            'status': 'error',
+#            'message': """[Erreur] Aucun role associé au token - {}""".format(error)
+#        }), 520
+#
+#    layer_definition = get_column_definition(layer_schema)
+#
+#    primary_key = get_primary_key_of_layer(layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
+#    
+#    # Récupération des valeurs actuelle (pour log)
+#    previous_data_statement = """
+#        SELECT * FROM {}.{}
+#        WHERE {} = {}
+#    """.format(
+#        layer_schema["layer_schema_name"], 
+#        layer_schema["layer_table_name"],
+#        primary_key["attname"],
+#        feature_data[primary_key["attname"]]
+#    )
+#    with db_sig.connect() as conn:
+#        previous_data = conn.execute(text(previous_data_statement)).fetchone()._asdict()
+#
+#    update_statement = """
+#        UPDATE {}.{} 
+#        SET
+#    """.format(layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
+#
+#    # Création de la requête d'insertion
+#    
+#    first = True
+#    for column in layer_definition:
+#        if first != True:
+#            update_statement = update_statement + ""","""
+#        
+#        column_name = column.column_name
+#
+#        value = feature_data[column_name]
+#        # On adapte le valeur en fonction de leur type
+#        if column_name != primary_key["attname"] :
+#            if value is not None :
+#                if column.data_type in ['varchar', 'text', 'date', 'timestamp without time zone', 'time without time zone']:
+#                    value = "'" + value.replace("'", "''") + "'"
+#                if column.data_type in ['uuid']:
+#                    value = "'" + value + "'" + "::uuid"
+#                if column.data_type.startswith("geometry"):
+#                    srid = column.data_type.split(",")[1].replace(")","")
+#                    value = "ST_Transform(ST_GeomFromText('" + value + "', 3857), " + srid + ")"
+#                if column.data_type in ['varchar[]']:
+#                    value = '\'{' + ','.join(value) + '}\''
+#                if column.data_type in ['media']:
+#
+#                    dest_dir = os.path.join(app.config['UPLOAD_FOLDER'],layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
+#                    if not os.path.exists(dest_dir):
+#                        os.makedirs(dest_dir) 
+#                        
+#                    # Vérification de la présence du fichier dans le dossier temporaire
+#                    # S'il n'existe pas c'est qu'il n'y a pas de changement
+#                    filename = value
+#                    if os.path.exists(os.path.join(app.config['TMP_UPLOAD_FOLDER'], filename)) == True:
+#                        # Ici, il y a bien le fichier dans le dossier temporaire
+#                        
+#                        # Un fichier était-il déjà renseigné en base ?
+#                        if previous_data[column_name] is not None:
+#                            # Récupération de l'ancien nom du fichier
+#                            tmp_previous_filename = previous_data[column_name].split(">")
+#                            if len(tmp_previous_filename) > 0 :
+#                                previous_file_name = tmp_previous_filename[1].replace("</a", "")
+#                            
+#                            # Suppression de l'ancien fichier si il existe sur le serveur
+#                            if os.path.exists(os.path.join(dest_dir, previous_file_name)) :
+#                                os.remove(os.path.join(dest_dir, previous_file_name)) 
+#                            
+#                        # puis on copie le fichier qui est dans le dossier temporaire
+#                        if os.path.exists(os.path.join(app.config['TMP_UPLOAD_FOLDER'], filename)) :
+#                            # Contrôle qu'il n'y a pas déjà un fichier avec le même nom
+#                            i = 0
+#                            file_exists = os.path.exists(os.path.join(dest_dir, filename))
+#                            while (file_exists == True ):
+#                                # si c'est le cas, on ajoute un '_x' (ex: DSC_0254_1.jpg)
+#                                filename_arr = filename.split(".")
+#                                file_ext = filename_arr[len(filename_arr) - 1]
+#
+#                                if (filename.endswith('_' + str(i-1) + '.' + file_ext)) :
+#                                    filename = filename.replace('_' + str(i-1) + '.' + file_ext, '_' + str(i) + '.' + file_ext)
+#                                else :
+#                                    tmp_filename = ''.join(filename_arr[0:-1])
+#                                    filename = tmp_filename + '_' + str(i) + '.' + file_ext
+#
+#                                file_exists = os.path.exists(os.path.join(dest_dir, filename))
+#                                i = i + 1
+#
+#                            shutil.move(os.path.join(app.config['TMP_UPLOAD_FOLDER'], value), os.path.join(dest_dir, filename))
+#
+#                        # Construction de l'url HTML
+#                        url = app.config['APP_URL'] + "/static/media/" + layer_schema["layer_schema_name"] + "/" + layer_schema["layer_table_name"] + "/" + filename
+#                        value = "'<a href=\"" + url + "\" target=\"_blank\">" + filename + "</a>'"
+#                    else :
+#                        # ici, le fichier n'a pas changé
+#                        value = "'" + previous_data[column_name] + "'"
+#            else :
+#                value = 'NULL'
+#
+#                # si on est sur un type média, il faut supprimer l'ancien fichier sur le serveur
+#                if column.data_type in ['media']:
+#                    # Un fichier était-il déjà renseigné en base ?
+#                    if previous_data[column_name] is not None:
+#                        
+#                        # Récupération du nom du fichier
+#                        tmp_previous_filename = previous_data[column_name].split(">")
+#                        if len(tmp_previous_filename) > 0 :
+#                            previous_file_name = tmp_previous_filename[1].replace("</a", "")
+#                    
+#                        # Suppression du fichier si il existe sur le serveur
+#                        dest_dir = os.path.join(app.config['UPLOAD_FOLDER'],layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
+#                        if os.path.exists(os.path.join(dest_dir, previous_file_name)) :
+#                            os.remove(os.path.join(dest_dir, previous_file_name)) 
+#
+#            update_statement = update_statement + """
+#                {} = {}
+#            """.format(column_name, value)
+#
+#            first = False
+#
+#    update_statement = update_statement + """
+#        WHERE {} = {}
+#    """.format(primary_key["attname"], feature_data[primary_key["attname"]])
+#
+#    try :
+#        with db_sig.connect() as conn:
+#            update_exec = conn.execute(text(update_statement))#._asdict()
+#            conn.commit()
+#    except Exception as error:
+#        return jsonify({
+#            "status": "error",
+#            'message': """Erreur lors de la modification de la données en base' 
+#                Veuillez contacter l'administrateur afin de contrôler la configuration de la couche {}.{} - {}
+#                """.format(layer_schema["layer_schema_name"], layer_schema["layer_table_name"], error)
+#        }), 404
+#
+#
+#    returned_data_statement = """
+#        SELECT * FROM {}.{}
+#        WHERE {} = {}
+#    """.format(
+#        layer_schema["layer_schema_name"], 
+#        layer_schema["layer_table_name"],
+#        primary_key["attname"],
+#        feature_data[primary_key["attname"]]
+#    )
+#
+#    try :
+#       with db_sig.connect() as conn:
+#        returned_data = conn.execute(text(returned_data_statement)).fetchone()._asdict()
+#    except Exception as error:
+#        return jsonify({
+#            "status": "error",
+#            'message': """Erreur lors de la modification de la données en base' 
+#                Veuillez contacter l'administrateur afin de contrôler la configuration de la couche {}.{} - {}
+#                """.format(layer_schema["layer_schema_name"], layer_schema["layer_table_name"], error)
+#        }), 404
+#
+#    logs = Logs(
+#        log_id = None,
+#        log_date = None,
+#        log_type = "Layer edition - UPDATE",
+#        role_id = role.role_id,
+#        role = role,
+#        log_data = {
+#            "layer_id" : layer_id,
+#            "layer_schema_name" : layer_schema["layer_schema_name"],
+#            "layer_table_name" : layer_schema["layer_table_name"],
+#            "previous": json.loads(json.dumps(previous_data, default=str)),
+#            "new": json.loads(json.dumps(returned_data, default=str))
+#        }
+#    )
+#    db_app.session.add(logs)
+#    db_app.session.commit()
+#
+#    return json.loads(json.dumps(returned_data, default=str))
+
+@app.route('/api/update_features_for_layer/<int:layer_id>', methods=['POST'])
 @valid_token_required
 @check_authorization(['GET_REF_LAYER', 'EDIT_REF_LAYER'])
 def update_features_for_layer(layer_id):
-    """ Ecrit les données dans la table correspondant à layer id
-    puis retourn les données tel qu'elles ont été enregistrées
-    Returns
-    -------
-        Array<GEOJSON>
-    """
+    """Met à jour un objet dans la table correspondant à layer_id."""
 
-    # Récupération et contrôle de la liste des layer_id 
-    # auquel l'utilisateur à les droits d'accès
-    token  = request.cookies.get('token')
+    token = request.cookies.get("token")
     role = Role.query.filter(Role.role_token == token).one()
-    authorization_constraints = role.get_authorization_constraints('EDIT_REF_LAYER')
-    if authorization_constraints is not None:
-        if int(layer_id) not in authorization_constraints:
-            return jsonify({
-                        "status": "error",
-                        "message": "[Erreur 403-4] - L'utilisateur ne possède pas l'autorisation de modification sur la couche layer_id=" + str(layer_id)
-                    }), 403
 
-    feature_data = request.json
-
-    layer = Layer.query.get(layer_id)
-    layer_schema = LayerSchema().dump(layer)
-
-    # Récupération de l'utilisateur courrant
-    token = request.cookies.get('token')
-    try:
-        role = Role.query.filter(Role.role_token == token).one()
-    except Exception as error:
+    # Vérifier les contraintes d'édition de l'utilisateur.
+    authorization_constraints = role.get_authorization_constraints(
+        "EDIT_REF_LAYER"
+    )
+    if (
+        authorization_constraints is not None
+        and layer_id not in authorization_constraints
+    ):
         return jsonify({
-            'status': 'error',
-            'message': """[Erreur] Aucun role associé au token - {}""".format(error)
-        }), 520
+            "status": "error",
+            "message": (
+                "[Erreur 403-4] - L'utilisateur ne possède pas "
+                f"l'autorisation de modification sur la couche layer_id={layer_id}"
+            ),
+        }), 403
+
+    feature_data = request.get_json(silent=True)
+    if not isinstance(feature_data, dict):
+        return jsonify({
+            "status": "error",
+            "message": "Le corps de la requête doit être un objet JSON",
+        }), 400
+
+    layer = db_app.session.get(Layer, layer_id)
+    if layer is None:
+        return jsonify({
+            "status": "error",
+            "message": "Couche introuvable",
+        }), 404
+
+    layer_schema = LayerSchema().dump(layer)
+    schema_name = layer_schema["layer_schema_name"]
+    table_name = layer_schema["layer_table_name"]
+    geometry_column = layer_schema["layer_geom_column"]
 
     layer_definition = get_column_definition(layer_schema)
+    if isinstance(layer_definition, tuple):
+        # get_column_definition peut renvoyer une réponse HTTP en cas d'erreur.
+        return layer_definition
 
-    primary_key = get_primary_key_of_layer(layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
-    
-    # Récupération des valeurs actuelle (pour log)
-    previous_data_statement = """
-        SELECT * FROM {}.{}
-        WHERE {} = {}
-    """.format(
-        layer_schema["layer_schema_name"], 
-        layer_schema["layer_table_name"],
-        primary_key["attname"],
-        feature_data[primary_key["attname"]]
-    )
-    with db_sig.connect() as conn:
-        previous_data = conn.execute(text(previous_data_statement)).fetchone()._asdict()
-
-    update_statement = """
-        UPDATE {}.{} 
-        SET
-    """.format(layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
-
-    # Création de la requête d'insertion
-    
-    first = True
-    for column in layer_definition:
-        if first != True:
-            update_statement = update_statement + ""","""
-        
-        column_name = column.column_name
-
-        value = feature_data[column_name]
-        # On adapte le valeur en fonction de leur type
-        if column_name != primary_key["attname"] :
-            if value is not None :
-                if column.data_type in ['varchar', 'text', 'date', 'timestamp without time zone', 'time without time zone']:
-                    value = "'" + value.replace("'", "''") + "'"
-                if column.data_type in ['uuid']:
-                    value = "'" + value + "'" + "::uuid"
-                if column.data_type.startswith("geometry"):
-                    srid = column.data_type.split(",")[1].replace(")","")
-                    value = "ST_Transform(ST_GeomFromText('" + value + "', 3857), " + srid + ")"
-                if column.data_type in ['varchar[]']:
-                    value = '\'{' + ','.join(value) + '}\''
-                if column.data_type in ['media']:
-
-                    dest_dir = os.path.join(app.config['UPLOAD_FOLDER'],layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
-                    if not os.path.exists(dest_dir):
-                        os.makedirs(dest_dir) 
-                        
-                    # Vérification de la présence du fichier dans le dossier temporaire
-                    # S'il n'existe pas c'est qu'il n'y a pas de changement
-                    filename = value
-                    if os.path.exists(os.path.join(app.config['TMP_UPLOAD_FOLDER'], filename)) == True:
-                        # Ici, il y a bien le fichier dans le dossier temporaire
-                        
-                        # Un fichier était-il déjà renseigné en base ?
-                        if previous_data[column_name] is not None:
-                            # Récupération de l'ancien nom du fichier
-                            tmp_previous_filename = previous_data[column_name].split(">")
-                            if len(tmp_previous_filename) > 0 :
-                                previous_file_name = tmp_previous_filename[1].replace("</a", "")
-                            
-                            # Suppression de l'ancien fichier si il existe sur le serveur
-                            if os.path.exists(os.path.join(dest_dir, previous_file_name)) :
-                                os.remove(os.path.join(dest_dir, previous_file_name)) 
-                            
-                        # puis on copie le fichier qui est dans le dossier temporaire
-                        if os.path.exists(os.path.join(app.config['TMP_UPLOAD_FOLDER'], filename)) :
-                            # Contrôle qu'il n'y a pas déjà un fichier avec le même nom
-                            i = 0
-                            file_exists = os.path.exists(os.path.join(dest_dir, filename))
-                            while (file_exists == True ):
-                                # si c'est le cas, on ajoute un '_x' (ex: DSC_0254_1.jpg)
-                                filename_arr = filename.split(".")
-                                file_ext = filename_arr[len(filename_arr) - 1]
-
-                                if (filename.endswith('_' + str(i-1) + '.' + file_ext)) :
-                                    filename = filename.replace('_' + str(i-1) + '.' + file_ext, '_' + str(i) + '.' + file_ext)
-                                else :
-                                    tmp_filename = ''.join(filename_arr[0:-1])
-                                    filename = tmp_filename + '_' + str(i) + '.' + file_ext
-
-                                file_exists = os.path.exists(os.path.join(dest_dir, filename))
-                                i = i + 1
-
-                            shutil.move(os.path.join(app.config['TMP_UPLOAD_FOLDER'], value), os.path.join(dest_dir, filename))
-
-                        # Construction de l'url HTML
-                        url = app.config['APP_URL'] + "/static/media/" + layer_schema["layer_schema_name"] + "/" + layer_schema["layer_table_name"] + "/" + filename
-                        value = "'<a href=\"" + url + "\" target=\"_blank\">" + filename + "</a>'"
-                    else :
-                        # ici, le fichier n'a pas changé
-                        value = "'" + previous_data[column_name] + "'"
-            else :
-                value = 'NULL'
-
-                # si on est sur un type média, il faut supprimer l'ancien fichier sur le serveur
-                if column.data_type in ['media']:
-                    # Un fichier était-il déjà renseigné en base ?
-                    if previous_data[column_name] is not None:
-                        
-                        # Récupération du nom du fichier
-                        tmp_previous_filename = previous_data[column_name].split(">")
-                        if len(tmp_previous_filename) > 0 :
-                            previous_file_name = tmp_previous_filename[1].replace("</a", "")
-                    
-                        # Suppression du fichier si il existe sur le serveur
-                        dest_dir = os.path.join(app.config['UPLOAD_FOLDER'],layer_schema["layer_schema_name"], layer_schema["layer_table_name"])
-                        if os.path.exists(os.path.join(dest_dir, previous_file_name)) :
-                            os.remove(os.path.join(dest_dir, previous_file_name)) 
-
-            update_statement = update_statement + """
-                {} = {}
-            """.format(column_name, value)
-
-            first = False
-
-    update_statement = update_statement + """
-        WHERE {} = {}
-    """.format(primary_key["attname"], feature_data[primary_key["attname"]])
-
-    try :
-        with db_sig.connect() as conn:
-            update_exec = conn.execute(text(update_statement))#._asdict()
-            conn.commit()
-    except Exception as error:
+    primary_key = get_primary_key_of_layer(schema_name, table_name)
+    if not primary_key:
         return jsonify({
             "status": "error",
-            'message': """Erreur lors de la modification de la données en base' 
-                Veuillez contacter l'administrateur afin de contrôler la configuration de la couche {}.{} - {}
-                """.format(layer_schema["layer_schema_name"], layer_schema["layer_table_name"], error)
+            "message": "Impossible de déterminer la clé primaire de la couche",
         }), 404
 
+    primary_key_name = primary_key["attname"]
 
-    returned_data_statement = """
-        SELECT * FROM {}.{}
-        WHERE {} = {}
-    """.format(
-        layer_schema["layer_schema_name"], 
-        layer_schema["layer_table_name"],
-        primary_key["attname"],
-        feature_data[primary_key["attname"]]
-    )
+    allowed_columns = {
+        column.column_name: column
+        for column in layer_definition
+    }
 
-    try :
-       with db_sig.connect() as conn:
-        returned_data = conn.execute(text(returned_data_statement)).fetchone()._asdict()
-    except Exception as error:
+    if primary_key_name not in allowed_columns:
         return jsonify({
             "status": "error",
-            'message': """Erreur lors de la modification de la données en base' 
-                Veuillez contacter l'administrateur afin de contrôler la configuration de la couche {}.{} - {}
-                """.format(layer_schema["layer_schema_name"], layer_schema["layer_table_name"], error)
-        }), 404
+            "message": "Clé primaire absente de la définition de la couche",
+        }), 400
+
+    # "geometry" est une propriété réservée d'OpenLayers.
+    # Elle n'est pas forcément le nom de la colonne PostGIS.
+    if "geometry" in feature_data and geometry_column != "geometry":
+        feature_data.pop("geometry")
+
+    unknown_columns = set(feature_data) - set(allowed_columns)
+    if unknown_columns:
+        return jsonify({
+            "status": "error",
+            "message": (
+                "Champs non autorisés : "
+                + ", ".join(sorted(unknown_columns))
+            ),
+        }), 400
+
+    if primary_key_name not in feature_data:
+        return jsonify({
+            "status": "error",
+            "message": f"Clé primaire manquante : {primary_key_name}",
+        }), 400
+
+    primary_key_value = feature_data[primary_key_name]
+    if primary_key_value is None or isinstance(primary_key_value, bool):
+        return jsonify({
+            "status": "error",
+            "message": "Valeur de clé primaire invalide",
+        }), 400
+
+    if primary_key["data_type"] in ("smallint", "integer", "bigint"):
+        try:
+            primary_key_value = int(primary_key_value)
+        except (TypeError, ValueError):
+            return jsonify({
+                "status": "error",
+                "message": "La clé primaire doit être un entier",
+            }), 400
+
+    def quote_identifier(identifier):
+        """Échappe un identifiant SQL provenant de la configuration."""
+        if not isinstance(identifier, str) or not identifier:
+            raise ValueError("Identifiant SQL invalide")
+        return '"' + identifier.replace('"', '""') + '"'
+
+    try:
+        table_sql = (
+            f"{quote_identifier(schema_name)}."
+            f"{quote_identifier(table_name)}"
+        )
+        primary_key_sql = quote_identifier(primary_key_name)
+    except ValueError as error:
+        return jsonify({
+            "status": "error",
+            "message": str(error),
+        }), 400
+
+    # Noms des anciennes valeurs médias à supprimer uniquement après
+    # la réussite de la mise à jour en base.
+    media_files_to_delete = []
+    media_files_to_move = []
+
+    assignments = []
+    params = {"primary_key_value": primary_key_value}
+
+    try:
+        # Lire la ligne et la modifier dans la même transaction.
+        with db_sig.begin() as conn:
+            previous_row = conn.execute(
+                text(f"""
+                    SELECT *
+                    FROM {table_sql}
+                    WHERE {primary_key_sql} = :primary_key_value
+                    FOR UPDATE
+                """),
+                params,
+            ).mappings().one_or_none()
+
+            if previous_row is None:
+                return jsonify({
+                    "status": "error",
+                    "message": "Objet introuvable",
+                }), 404
+
+            previous_data = dict(previous_row)
+
+            for index, (column_name, column) in enumerate(
+                allowed_columns.items()
+            ):
+                # La clé primaire sert uniquement au WHERE : on ne la modifie pas.
+                if column_name == primary_key_name:
+                    continue
+
+                # Les colonnes alimentées par nextval(...) ne sont pas éditées.
+                default_value = getattr(column, "default_value", None)
+                if (
+                    default_value is not None
+                    and str(default_value).strip().startswith("nextval(")
+                ):
+                    continue
+
+                # Une colonne absente du JSON n'est pas modifiée.
+                if column_name not in feature_data:
+                    continue
+
+                value = feature_data[column_name]
+                data_type = column.data_type
+                param_name = f"value_{index}"
+
+                # Valeur NULL
+                if value is None:
+                    assignments.append(
+                        f"{quote_identifier(column_name)} = :{param_name}"
+                    )
+                    params[param_name] = None
+
+                    if data_type == "media":
+                        old_value = previous_data.get(column_name)
+                        if old_value:
+                            match = re.search(
+                                r">([^<>]*)</a\s*>",
+                                str(old_value),
+                                flags=re.IGNORECASE,
+                            )
+                            if match:
+                                old_filename = secure_filename(
+                                    html.unescape(match.group(1))
+                                )
+                                if old_filename:
+                                    media_files_to_delete.append(old_filename)
+                    continue
+
+                # Booléen
+                if data_type == "boolean":
+                    if not isinstance(value, bool):
+                        raise ValueError(
+                            f"Le champ {column_name} doit être un booléen"
+                        )
+
+                    assignments.append(
+                        f"{quote_identifier(column_name)} = :{param_name}"
+                    )
+                    params[param_name] = value
+                    continue
+
+                # Entier
+                if data_type == "integer":
+                    if isinstance(value, bool) or not isinstance(value, int):
+                        raise ValueError(
+                            f"Le champ {column_name} doit être un entier"
+                        )
+
+                    assignments.append(
+                        f"{quote_identifier(column_name)} = :{param_name}"
+                    )
+                    params[param_name] = value
+                    continue
+
+                # Nombre décimal
+                if data_type == "float":
+                    if isinstance(value, bool):
+                        raise ValueError(
+                            f"Le champ {column_name} doit être un nombre"
+                        )
+                    try:
+                        value = float(value)
+                    except (TypeError, ValueError):
+                        raise ValueError(
+                            f"Le champ {column_name} doit être un nombre"
+                        )
+
+                    assignments.append(
+                        f"{quote_identifier(column_name)} = :{param_name}"
+                    )
+                    params[param_name] = value
+                    continue
+
+                # UUID
+                if data_type == "uuid":
+                    if not isinstance(value, str):
+                        raise ValueError(
+                            f"Le champ {column_name} doit être un UUID"
+                        )
+
+                    assignments.append(
+                        f"{quote_identifier(column_name)} "
+                        f"= CAST(:{param_name} AS uuid)"
+                    )
+                    params[param_name] = value
+                    continue
+
+                # Tableau PostgreSQL varchar[]
+                if data_type == "varchar[]":
+                    if (
+                        not isinstance(value, list)
+                        or not all(isinstance(item, str) for item in value)
+                    ):
+                        raise ValueError(
+                            f"Le champ {column_name} "
+                            "doit être une liste de chaînes"
+                        )
+
+                    assignments.append(
+                        f"{quote_identifier(column_name)} "
+                        f"= CAST(:{param_name} AS varchar[])"
+                    )
+                    params[param_name] = value
+                    continue
+
+                # Géométrie PostGIS : la valeur envoyée est du WKT en EPSG:3857.
+                if data_type.startswith("geometry"):
+                    if not isinstance(value, str):
+                        raise ValueError(
+                            f"Le champ {column_name} doit contenir du WKT"
+                        )
+
+                    srid_match = re.search(r",\s*(\d+)\s*\)", data_type)
+                    if not srid_match:
+                        raise ValueError(
+                            f"SRID introuvable pour le champ {column_name}"
+                        )
+
+                    target_srid = int(srid_match.group(1))
+                    geometry_param = f"geometry_{index}"
+                    srid_param = f"srid_{index}"
+
+                    assignments.append(
+                        f"{quote_identifier(column_name)} = "
+                        f"ST_Transform("
+                        f"ST_GeomFromText(:{geometry_param}, 3857), "
+                        f":{srid_param}"
+                        f")"
+                    )
+                    params[geometry_param] = value
+                    params[srid_param] = target_srid
+                    continue
+
+                # Média : conserver la valeur existante si aucun nouveau fichier
+                # n'a été déposé ; remplacer ou supprimer seulement si demandé.
+                if data_type == "media":
+                    if not isinstance(value, str):
+                        raise ValueError(
+                            f"Le champ {column_name} doit être un nom de fichier"
+                        )
+
+                    filename = secure_filename(value)
+                    if not filename:
+                        raise ValueError("Nom de fichier invalide")
+
+                    old_value = previous_data.get(column_name)
+                    old_filename = None
+                    if old_value:
+                        match = re.search(
+                            r">([^<>]*)</a\s*>",
+                            str(old_value),
+                            flags=re.IGNORECASE,
+                        )
+                        if match:
+                            old_filename = secure_filename(
+                                html.unescape(match.group(1))
+                            )
+
+                    tmp_folder = os.path.abspath(
+                        app.config["TMP_UPLOAD_FOLDER"]
+                    )
+                    source_path = os.path.abspath(
+                        os.path.join(tmp_folder, filename)
+                    )
+
+                    if os.path.commonpath(
+                        [tmp_folder, source_path]
+                    ) != tmp_folder:
+                        raise ValueError("Chemin de fichier invalide")
+
+                    if os.path.isfile(source_path):
+                        if "." not in filename:
+                            raise ValueError(
+                                f"Le fichier du champ {column_name} "
+                                "doit avoir une extension"
+                            )
+
+                        extension = filename.rsplit(".", 1)[-1].lower()
+                        if extension not in app.config[
+                            "ALLOWED_FEATURE_FILES_EXTENSIONS"
+                        ]:
+                            raise ValueError(
+                                f"Extension non autorisée pour le champ "
+                                f"{column_name}"
+                            )
+
+                        destination_dir = os.path.join(
+                            app.config["UPLOAD_FOLDER"],
+                            schema_name,
+                            table_name,
+                        )
+                        os.makedirs(destination_dir, exist_ok=True)
+
+                        stem, extension_with_dot = os.path.splitext(filename)
+                        stored_filename = (
+                            f"{stem}_{uuid.uuid4().hex}{extension_with_dot}"
+                        )
+                        destination_path = os.path.join(
+                            destination_dir,
+                            stored_filename,
+                        )
+
+                        media_files_to_move.append(
+                            (source_path, destination_path)
+                        )
+
+                        media_url = (
+                            app.config["APP_URL"]
+                            + "/static/media/"
+                            + urllib.parse.quote(schema_name, safe="")
+                            + "/"
+                            + urllib.parse.quote(table_name, safe="")
+                            + "/"
+                            + urllib.parse.quote(stored_filename, safe="")
+                        )
+                        db_value = (
+                            f'<a href="{html.escape(media_url, quote=True)}" '
+                            f'target="_blank">'
+                            f"{html.escape(stored_filename)}</a>"
+                        )
+
+                        if old_filename:
+                            media_files_to_delete.append(old_filename)
+
+                    elif old_filename == filename:
+                        # Le client envoie le nom affiché dans le formulaire,
+                        # pas le HTML enregistré en base. On conserve ce HTML.
+                        db_value = old_value
+                    else:
+                        raise ValueError(
+                            f"Fichier temporaire introuvable pour "
+                            f"le champ {column_name}"
+                        )
+
+                    assignments.append(
+                        f"{quote_identifier(column_name)} = :{param_name}"
+                    )
+                    params[param_name] = db_value
+                    continue
+
+                # Types textuels et dates.
+                if data_type in (
+                    "varchar",
+                    "text",
+                    "date",
+                    "timestamp without time zone",
+                    "time without time zone",
+                ):
+                    if not isinstance(value, str):
+                        raise ValueError(
+                            f"Le champ {column_name} doit être une chaîne"
+                        )
+
+                    max_length = getattr(
+                        column,
+                        "character_maximum_length",
+                        None,
+                    )
+                    if (
+                        max_length is not None
+                        and len(value) > max_length
+                    ):
+                        raise ValueError(
+                            f"Le champ {column_name} dépasse "
+                            f"{max_length} caractères"
+                        )
+
+                    assignments.append(
+                        f"{quote_identifier(column_name)} = :{param_name}"
+                    )
+                    params[param_name] = value
+                    continue
+
+                raise ValueError(
+                    f"Type PostgreSQL non pris en charge : {data_type}"
+                )
+
+            if not assignments:
+                raise ValueError("Aucune colonne modifiable à mettre à jour")
+
+            # Déplacer les fichiers avant la mise à jour SQL ; si l'UPDATE
+            # échoue, ils seront supprimés dans le bloc d'exception.
+            for source_path, destination_path in media_files_to_move:
+                shutil.move(source_path, destination_path)
+
+            update_statement = text(f"""
+                UPDATE {table_sql}
+                SET {", ".join(assignments)}
+                WHERE {primary_key_sql} = :primary_key_value
+                RETURNING *
+            """)
+
+            updated_row = conn.execute(
+                update_statement,
+                params,
+            ).mappings().one_or_none()
+
+            if updated_row is None:
+                raise ValueError("Aucune ligne n'a été mise à jour")
+
+            updated_data = dict(updated_row)
+
+    except ValueError as error:
+        # Nettoyer les nouveaux fichiers déjà déplacés en cas d'échec.
+        for _, destination_path in media_files_to_move:
+            if os.path.exists(destination_path):
+                os.remove(destination_path)
+
+        return jsonify({
+            "status": "error",
+            "message": str(error),
+        }), 400
+
+    except (SQLAlchemyError, OSError):
+        app.logger.exception(
+            "Erreur lors de la mise à jour de la couche %s",
+            layer_id,
+        )
+
+        for _, destination_path in media_files_to_move:
+            if os.path.exists(destination_path):
+                os.remove(destination_path)
+
+        return jsonify({
+            "status": "error",
+            "message": "Erreur lors de la modification des données en base",
+        }), 400
+
+    # Supprimer les anciens médias uniquement après réussite de l'UPDATE.
+    media_dir = os.path.join(
+        app.config["UPLOAD_FOLDER"],
+        schema_name,
+        table_name,
+    )
+    for filename in set(media_files_to_delete):
+        safe_filename = secure_filename(filename)
+        if safe_filename:
+            old_path = os.path.join(media_dir, safe_filename)
+            if os.path.isfile(old_path):
+                try:
+                    os.remove(old_path)
+                except OSError:
+                    app.logger.exception(
+                        "Impossible de supprimer l'ancien média %s",
+                        old_path,
+                    )
 
     logs = Logs(
-        log_id = None,
-        log_date = None,
-        log_type = "Layer edition - UPDATE",
-        role_id = role.role_id,
-        role = role,
-        log_data = {
-            "layer_id" : layer_id,
-            "layer_schema_name" : layer_schema["layer_schema_name"],
-            "layer_table_name" : layer_schema["layer_table_name"],
-            "previous": json.loads(json.dumps(previous_data, default=str)),
-            "new": json.loads(json.dumps(returned_data, default=str))
-        }
+        log_id=None,
+        log_date=datetime.now(),
+        log_type="Layer edition - UPDATE",
+        role_id=role.role_id,
+        role=role,
+        log_data={
+            "layer_id": layer_id,
+            "layer_schema_name": schema_name,
+            "layer_table_name": table_name,
+            "previous": json.loads(
+                json.dumps(previous_data, default=str)
+            ),
+            "new": json.loads(
+                json.dumps(updated_data, default=str)
+            ),
+        },
     )
     db_app.session.add(logs)
     db_app.session.commit()
 
-    return json.loads(json.dumps(returned_data, default=str))
-
+    return jsonify(
+        json.loads(json.dumps(updated_data, default=str))
+    )
     
 @app.route('/api/delete_features_for_layer/<layer_id>', methods=['POST'])
 @valid_token_required
