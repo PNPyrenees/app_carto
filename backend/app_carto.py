@@ -757,7 +757,7 @@ def check_obs_form_data(postdata):
 
     # Controle de l'echelle demandé
     if postdata["scale"] is not None:
-        if not isinstance(postdata["altitude_max"], int):
+        if not isinstance(postdata["scale"], int):
             message = "L'echelle de restitution demandé <{}> est incorrect".format(postdata["scale"])
             error.append({
                 "field": "scale",
@@ -803,109 +803,157 @@ def build_obs_layer_from(postdata):
 
     return query_from
 
+#def build_obs_layer_where(postdata):
+#    """ Construit les clause where de la requête
+#    d'interogation des données d'observation
+#
+#    Returns
+#    -------
+#        string
+#    """  
+#    # Construction du where
+#    if (postdata["scale"] != 999):
+#        query_where = """
+#            WHERE
+#                m.mesh_scale_id = {}
+#        """.format(postdata["scale"])
+#    else :
+#        query_where = """
+#            WHERE
+#                1 = 1
+#        """
+#    
+#    if postdata["cd_nom_list"]:
+#        query_where += """
+#            AND o.cd_ref in ({})
+#        """.format(', '.join(str(x) for x in postdata["cd_nom_list"]))
+#
+#    if postdata["regne_list"]:
+#        query_where += """
+#            AND o.regne in ('{}')
+#        """.format("', '".join(postdata["regne_list"]))
+#
+#    if postdata["grp_taxon_list"]:
+#        query_where += """
+#            AND o.group2_inpn in ('{}')
+#        """.format("', '".join(postdata["grp_taxon_list"]))
+#    
+#    if postdata["date_min"]:
+#        date_min = datetime(*[int(item) for item in postdata["date_min"].split('-')])
+#
+#        query_where += """
+#            AND o.date_min > '{}'
+#        """.format(date_min.strftime("%Y-%m-%d"))
+#
+#    if postdata["date_max"]:
+#        date_max = datetime(*[int(item) for item in postdata["date_max"].split('-')])
+#
+#        query_where += """
+#            AND o.date_max < '{}'
+#        """.format(date_max.strftime("%Y-%m-%d"))
+#
+#    if postdata["periode_min"]:
+#        periode_min_day = postdata["periode_min"].split('/')[0]
+#        periode_min_month = postdata["periode_min"].split('/')[1]
+#
+#        if periode_min_day.startswith('0'):
+#            periode_min_day = periode_min_day[1:]
+#
+#        if periode_min_month.startswith('0'):
+#            periode_min_month = periode_min_month[1:]
+#
+#        query_where += """
+#            AND EXTRACT(DAY FROM o.date_min) >= {} AND EXTRACT(MONTH FROM o.date_min) >= {}
+#        """.format(periode_min_day, periode_min_month)
+#
+#    if postdata["periode_max"]:
+#        periode_max_day = postdata["periode_max"].split('/')[0]
+#        periode_max_month = postdata["periode_max"].split('/')[1]
+#
+#        if periode_max_day.startswith('0'):
+#            periode_max_day = periode_max_day[1:]
+#
+#        if periode_max_month.startswith('0'):
+#            periode_max_month = periode_max_month[1:]
+#
+#        query_where += """
+#            AND EXTRACT(DAY FROM o.date_max) <= {} AND EXTRACT(MONTH FROM o.date_max) <= {}
+#        """.format(int(periode_max_day), int(periode_max_month))
+#
+#    if postdata["status_list"]:
+#        query_where += """
+#            AND cos.status_type_id in ({})
+#        """.format(', '.join(str(x) for x in postdata["status_list"]))
+#
+#    if postdata["grp_status_list"]:
+#        query_where += """
+#            AND bst.group_status_id in ({})
+#        """.format(', '.join(str(x) for x in postdata["grp_status_list"]))
+#
+#    if postdata["commune_list"]:
+#        query_where += """
+#            AND coc.insee_com in ('{}')
+#        """.format("', '".join(postdata["commune_list"]))
+#
+#    if postdata["altitude_min"]:
+#        query_where += """
+#            AND o.altitude_min > {}
+#        """.format(postdata["altitude_min"])
+#
+#    if postdata["altitude_max"]:
+#        query_where += """
+#            AND o.altitude_max > {}
+#        """.format(postdata["altitude_max"])
+#
+#    return query_where
+
 def build_obs_layer_where(postdata):
-    """ Construit les clause where de la requête
-    d'interogation des données d'observation
+    conditions = []
+    params = {}
 
-    Returns
-    -------
-        string
-    """  
-    # Construction du where
-    if (postdata["scale"] != 999):
-        query_where = """
-            WHERE
-                m.mesh_scale_id = {}
-        """.format(postdata["scale"])
-    else :
-        query_where = """
-            WHERE
-                1 = 1
-        """
-    
-    if postdata["cd_nom_list"]:
-        query_where += """
-            AND o.cd_ref in ({})
-        """.format(', '.join(str(x) for x in postdata["cd_nom_list"]))
+    def add_in_filter(column, values, prefix):
+        """Ajoute un IN avec un paramètre distinct par valeur."""
+        if not values:
+            return
 
-    if postdata["regne_list"]:
-        query_where += """
-            AND o.regne in ('{}')
-        """.format("', '".join(postdata["regne_list"]))
+        placeholders = []
+        for i, value in enumerate(values):
+            name = f"{prefix}_{i}"
+            placeholders.append(f":{name}")
+            params[name] = value
 
-    if postdata["grp_taxon_list"]:
-        query_where += """
-            AND o.group2_inpn in ('{}')
-        """.format("', '".join(postdata["grp_taxon_list"]))
-    
+        conditions.append(f"{column} IN ({', '.join(placeholders)})")
+
+    scale = int(postdata["scale"])
+    if scale != 999:
+        conditions.append("m.mesh_scale_id = :scale")
+        params["scale"] = scale
+
+    add_in_filter("o.cd_ref", postdata["cd_nom_list"], "cd_nom")
+    add_in_filter("o.regne", postdata["regne_list"], "regne")
+    add_in_filter("o.group2_inpn", postdata["grp_taxon_list"], "grp_taxon")
+    add_in_filter("cos.status_type_id", postdata["status_list"], "status")
+    add_in_filter("bst.group_status_id", postdata["grp_status_list"], "grp_status")
+    add_in_filter("coc.insee_com", postdata["commune_list"], "commune")
+
     if postdata["date_min"]:
-        date_min = datetime(*[int(item) for item in postdata["date_min"].split('-')])
-
-        query_where += """
-            AND o.date_min > '{}'
-        """.format(date_min.strftime("%Y-%m-%d"))
+        conditions.append("o.date_min >= :date_min")
+        params["date_min"] = date.fromisoformat(postdata["date_min"])
 
     if postdata["date_max"]:
-        date_max = datetime(*[int(item) for item in postdata["date_max"].split('-')])
+        conditions.append("o.date_max <= :date_max")
+        params["date_max"] = date.fromisoformat(postdata["date_max"])
 
-        query_where += """
-            AND o.date_max < '{}'
-        """.format(date_max.strftime("%Y-%m-%d"))
+    #if postdata["altitude_min"] is not None:
+        conditions.append("o.altitude_min >= :altitude_min")
+        params["altitude_min"] = int(postdata["altitude_min"])
 
-    if postdata["periode_min"]:
-        periode_min_day = postdata["periode_min"].split('/')[0]
-        periode_min_month = postdata["periode_min"].split('/')[1]
+    if postdata["altitude_max"] is not None:
+        conditions.append("o.altitude_max <= :altitude_max")
+        params["altitude_max"] = int(postdata["altitude_max"])
 
-        if periode_min_day.startswith('0'):
-            periode_min_day = periode_min_day[1:]
-
-        if periode_min_month.startswith('0'):
-            periode_min_month = periode_min_month[1:]
-
-        query_where += """
-            AND EXTRACT(DAY FROM o.date_min) >= {} AND EXTRACT(MONTH FROM o.date_min) >= {}
-        """.format(periode_min_day, periode_min_month)
-
-    if postdata["periode_max"]:
-        periode_max_day = postdata["periode_max"].split('/')[0]
-        periode_max_month = postdata["periode_max"].split('/')[1]
-
-        if periode_max_day.startswith('0'):
-            periode_max_day = periode_max_day[1:]
-
-        if periode_max_month.startswith('0'):
-            periode_max_month = periode_max_month[1:]
-
-        query_where += """
-            AND EXTRACT(DAY FROM o.date_max) <= {} AND EXTRACT(MONTH FROM o.date_max) <= {}
-        """.format(int(periode_max_day), int(periode_max_month))
-
-    if postdata["status_list"]:
-        query_where += """
-            AND cos.status_type_id in ({})
-        """.format(', '.join(str(x) for x in postdata["status_list"]))
-
-    if postdata["grp_status_list"]:
-        query_where += """
-            AND bst.group_status_id in ({})
-        """.format(', '.join(str(x) for x in postdata["grp_status_list"]))
-
-    if postdata["commune_list"]:
-        query_where += """
-            AND coc.insee_com in ('{}')
-        """.format("', '".join(postdata["commune_list"]))
-
-    if postdata["altitude_min"]:
-        query_where += """
-            AND o.altitude_min > {}
-        """.format(postdata["altitude_min"])
-
-    if postdata["altitude_max"]:
-        query_where += """
-            AND o.altitude_max > {}
-        """.format(postdata["altitude_max"])
-
-    return query_where
+    where_sql = "WHERE " + " AND ".join(conditions) if conditions else ""
+    return where_sql, params
 
 
 def build_obs_layer_query(postdata):
@@ -960,7 +1008,8 @@ def build_obs_layer_query(postdata):
     query_from = build_obs_layer_from(postdata)
 
     # Construction du WHERE
-    query_where = build_obs_layer_where(postdata)
+    query_where, params = build_obs_layer_where(postdata)
+    #query_where = build_obs_layer_where(postdata)
     
     # construction du GROUP BY
     if postdata["scale"] == 999:
@@ -975,19 +1024,22 @@ def build_obs_layer_query(postdata):
                 m.geom
         """
 
-    return query_select + query_from + query_where + query_groupby
+    query = query_select + query_from + query_where + query_groupby
 
-def getObsLayerStyle(restituion_type, scale, query):
+    #return query
+    return query, params
+
+def getObsLayerStyle(restitution_type, scale, query, params):
     """ Retourne un json correspondant au style 
     à appliquer en fonction de la requête (query)
-    et du type de restitution (restituion_type)
+    et du type de restitution (restitution_type)
 
     Returns
     -------
         JSON
     """    
     # cette requête permet de récupérer les bornes des classe
-    if restituion_type == "re":
+    if restitution_type == "re":
         # Pour la répartition, on applique un applat unique
         if scale == 999:
             # cas restitution brute
@@ -1036,10 +1088,10 @@ def getObsLayerStyle(restituion_type, scale, query):
     else:
         
         # pour les autres restitution, on créer 5 classes
-        if restituion_type == "rt":
+        if restitution_type == "rt":
             style_field_filter = "nb_taxon"
             legend_alias = "taxons"
-        elif restituion_type == "po": 
+        elif restitution_type == "po": 
             style_field_filter = "nb_observation"
             legend_alias = "observations"
 
@@ -1058,16 +1110,23 @@ def getObsLayerStyle(restituion_type, scale, query):
             SELECT 
                 {}
             FROM ({}) a
-        """.format(bornes_query, query)
+        """.format(bornes_query, query, params)
+        #""".format(bornes_query, query)
+        
         
         with db_app.engine.connect() as conn:
-            style_query_datas = conn.execute(text(style_query)).fetchone()._asdict()
-
+            #style_query_datas = conn.execute(text(style_query)).fetchone()._asdict()
+            style_query_datas = conn.execute(text(style_query), params).fetchone()._asdict()
+        
         # On évite que les bornes soient identique
         i = 0
         for borne in app.config['OBS_LAYER_CLASSIFICATION_BORNE']:
             if i > 0:
-                if style_query_datas["borne_" + str(i)] <= style_query_datas["borne_"+ str(i -1)]:
+                if (
+                    style_query_datas["borne_" + str(i)] is not None 
+                    and style_query_datas["borne_"+ str(i -1)] is not None 
+                    and style_query_datas["borne_" + str(i)] <= style_query_datas["borne_"+ str(i -1)]
+                ):
                     style_query_datas["borne_" + str(i)] = style_query_datas["borne_" + str(i -1)] + 1
             i += 1
 
@@ -1276,7 +1335,10 @@ def get_obs_layer_data():
         }), 400
     
     # Construction de la requête SQL
-    query = build_obs_layer_query(postdata)
+    #query = build_obs_layer_query(postdata)
+    query, params = build_obs_layer_query(postdata)
+
+    logger.debug(params)
 
     #return query
 
@@ -1291,10 +1353,12 @@ def get_obs_layer_data():
 
     # Execution de la requête récupérant le GeoJson
     with db_app.engine.connect() as conn:
-        obs_layer_datas = conn.execute(geojson_query).fetchone()._asdict()
+        obs_layer_datas = conn.execute(geojson_query, params).fetchone()._asdict()
+        #obs_layer_datas = conn.execute(geojson_query).fetchone()._asdict()
 
     # Récupération du style associé
-    default_style = getObsLayerStyle(postdata["restitution"], postdata["scale"], query)
+    #default_style = getObsLayerStyle(postdata["restitution"], postdata["scale"], query)
+    default_style = getObsLayerStyle(postdata["restitution"], postdata["scale"], query, params)
 
     layer_label = builLayerLabel(postdata)
 
@@ -1353,11 +1417,15 @@ def get_obs_object_detail():
 	        CROSS JOIN LATERAL unnest(o.observateurs) as list(obs)
     """
 
-    query_where = build_obs_layer_where(filters)
+    query_where, params = build_obs_layer_where(filters)
     if (postdata["data_id_type"] == "mesh_id"):
-        query_where = query_where + """AND m.mesh_id={}""".format(postdata["data_id"])
+        #query_where = query_where + """AND m.mesh_id={}""".format(postdata["data_id"])
+        query_where += " AND m.mesh_id = :data_id"
     else :
-        query_where = query_where + """AND ST_AsText(o.geom)='{}'""".format(postdata["data_id"])
+        #query_where = query_where + """AND ST_AsText(o.geom)='{}'""".format(postdata["data_id"])
+        query_where += " AND ST_AsText(o.geom) = :data_id"
+
+    params["data_id"] = postdata["data_id"]
 
     if (postdata["data_id_type"] == "mesh_id"):
         query_groupby = """
@@ -1380,7 +1448,8 @@ def get_obs_object_detail():
     query = query_select + query_from + query_where + query_groupby
 
     with db_app.engine.connect() as conn:
-        datas = conn.execute(text(query)).all()
+        #datas = conn.execute(text(query)).all()
+        datas = conn.execute(text(query), params).all()
 
     result = []
     for data in datas:

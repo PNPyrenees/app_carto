@@ -856,8 +856,11 @@ var buildObsLayerFormData = function () {
         commune_list = JSON.parse(document.getElementById("form-add-obs-layer-commune-value").value)
     }
 
-    altitude_min = Number(document.getElementById("form-add-obs-layer-altitude-min").value)
-    altitude_max = Number(document.getElementById("form-add-obs-layer-altitude-max").value)
+
+    altitude_min = document.getElementById("form-add-obs-layer-altitude-min").value
+    altitude_min = altitude_min.trim() === "" ? null : Number(altitude_min);
+    altitude_max = document.getElementById("form-add-obs-layer-altitude-max").value
+    altitude_max = altitude_max.trim() === "" ? null : Number(altitude_max);
 
     restitution = String(document.getElementById("form-add-obs-layer-restitution-value").value)
 
