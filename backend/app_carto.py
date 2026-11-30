@@ -1849,99 +1849,105 @@ def get_column_definition(layer_schema):
 
     layer_media_fields = '{' + '}'
     if layer_schema["layer_media_fields"] is not None:
-        layer_media_fields = '{'+','.join(layer_schema["layer_media_fields"])+'}'
+        layer_media_fields = '{'+','.join(layer_schema["layer_media_fields"])+'}'        
 
-    statement = text("""
-        WITH geom_column_info AS (
-            SELECT 
-                pg_namespace.nspname AS table_schema,
-                pg_class.relname AS table_name,
-                pg_attribute.attname AS column_name,
-                format_type(atttypid, atttypmod) AS geom_type--, * 
-            FROM 
-                pg_catalog.pg_attribute 
-                INNER JOIN pg_catalog.pg_class ON pg_class.oid = pg_attribute.attrelid
-                INNER JOIN pg_catalog.pg_namespace ON pg_namespace.oid = pg_class.relnamespace	
-            WHERE
-                format_type(atttypid, atttypmod) like 'geometry%'
+    statement = text(r"""
+        WITH cols AS (
+            SELECT
+                n.nspname                                   AS table_schema,
+                c.relname                                   AS table_name,
+                c.oid                                       AS table_oid,
+                a.attnum,
+                a.attname                                   AS column_name,
+                t.typname,
+                format_type(a.atttypid, NULL)               AS base_type,
+                format_type(a.atttypid, a.atttypmod)        AS full_type,
+                NULLIF(a.atttypmod, -1) - 4                 AS varchar_len,
+                NOT a.attnotnull                            AS is_nullable,
+                pg_get_expr(d.adbin, d.adrelid)             AS column_default
+            FROM pg_catalog.pg_attribute a
+            JOIN pg_catalog.pg_class c      ON c.oid = a.attrelid
+            JOIN pg_catalog.pg_namespace n  ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_type t       ON t.oid = a.atttypid
+            LEFT JOIN pg_catalog.pg_attrdef d
+                ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE n.nspname = :layer_schema_name
+            AND c.relname = :layer_table_name
+            AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+            AND a.attnum > 0
+            AND NOT a.attisdropped
+        ),
+        cons AS (
+            -- Les contraintes NOT NULL (contype 'n', présentes dans pg_constraint
+            -- depuis PG 18) sont volontairement exclues
+            SELECT
+                k.table_oid,
+                k.attnum,
+                con.conname,
+                CASE con.contype
+                    WHEN 'p' THEN 'PRIMARY KEY'
+                    WHEN 'u' THEN 'UNIQUE'
+                    WHEN 'f' THEN 'FOREIGN KEY'
+                    WHEN 'c' THEN 'CHECK'
+                END                                          AS constraint_type,
+                CASE WHEN con.contype = 'c'
+                    THEN pg_get_expr(con.conbin, con.conrelid)
+                END                                          AS check_clause
+            FROM cols k
+            JOIN pg_catalog.pg_constraint con
+            ON con.conrelid = k.table_oid
+            AND k.attnum = ANY (con.conkey)
+            AND con.contype IN ('p', 'u', 'f', 'c')
         )
         SELECT
             c.table_schema,
             c.table_name,
             c.column_name,
-            CASE 
-                WHEN c.data_type = 'USER-DEFINED' THEN gci.geom_type
-                WHEN c.column_name = ANY (:layer_media_fields) THEN 'media' -- On surcharge le type si le nom du champ est cité comme champ "média"
-                WHEN c.data_type in ('smallint', 'integer', 'bigint') THEN 'integer'
-                WHEN c.data_type in ('decimal', 'numeric', 'real', 'double precision') THEN 'float'
-                WHEN c.data_type in ('character varying', 'varchar') THEN 'varchar'
-				WHEN c.data_type = 'ARRAY' AND c.udt_name = '_varchar' THEN 'varchar[]'
-                ELSE c.data_type
-            END AS data_type,
-            c.character_maximum_length,
-            c.is_nullable,
-            ccu.constraint_name,
-            tc.constraint_type,
-			CASE 
-                WHEN cc.check_clause not like '%ANY%' and c.data_type != 'ARRAY' THEN
-                    replace(cc.check_clause, '::' || c.data_type, '')
-                ELSE NULL
-            END AS constraint,            
-            CASE 
-				/* cas d'une clause CHECK avec une liste de valeur */
-                WHEN cc.check_clause like '%ANY%' THEN
-                    to_json((eval('select' || left(split_part(cc.check_clause, ' ANY ', 2), -2)))::varchar[])
-				/* Cas des varchar[] avec contrôle des valeurs */
-				WHEN c.data_type = 'ARRAY' AND c.udt_name = '_varchar' THEN
-					to_json(
-                        string_to_array(
-                            regexp_replace(
-                                regexp_replace(
-                                    substring(
-                                        cc.check_clause
-                                        FROM 'ARRAY\[(.*?)\]'
-                                    ),
-                                    '''::[a-z ]+',
-                                    '',
+            CASE
+                WHEN c.full_type LIKE 'geometry%'                                   THEN c.full_type
+                -- On surcharge le type si le nom du champ est cité comme champ "média"
+                WHEN c.column_name::text = ANY (CAST(:layer_media_fields AS text[])) THEN 'media'
+                WHEN c.typname IN ('int2', 'int4', 'int8')                          THEN 'integer'
+                WHEN c.typname IN ('numeric', 'float4', 'float8')                   THEN 'float'
+                WHEN c.typname = 'varchar'                                          THEN 'varchar'
+                WHEN c.typname = '_varchar'                                         THEN 'varchar[]'
+                ELSE c.base_type
+            END                                                         AS data_type,
+            CASE WHEN c.typname = 'varchar' THEN c.varchar_len END      AS character_maximum_length,
+            CASE WHEN c.is_nullable THEN 'YES' ELSE 'NO' END            AS is_nullable,
+            k.conname                                                   AS constraint_name,
+            k.constraint_type,
+            -- contrainte CHECK "simple" (hors liste de valeurs)
+            CASE
+                WHEN k.check_clause IS NOT NULL
+                AND k.check_clause !~ 'ARRAY\['
+                THEN replace(k.check_clause, '::' || c.base_type, '')
+            END                                                         AS "constraint",
+            -- liste de valeurs autorisées (CHECK ... = ANY (ARRAY[...]))
+            CASE
+                WHEN k.check_clause ~ 'ARRAY\['
+                THEN to_json(
+                        ARRAY(
+                            SELECT replace(r.m[1], '''''', '''')
+                            FROM regexp_matches(
+                                    k.check_clause,
+                                    '''((?:[^'']|'''')*)''',
                                     'g'
-                                ),
-                                '''',
-                                '',
-                                'g'
-                            ),
-                            ', '
+                                ) WITH ORDINALITY AS r(m, n)
+                            ORDER BY r.n
                         )
                     )
-                ELSE NULL
-            END AS l_values,
-            CASE 
-                WHEN c.data_type in ('character varying', 'varchar') 
-					THEN substr(replace(c.column_default, '::' || c.data_type, ''), 2, length(replace(c.column_default, '::' || c.data_type, '')) - 2)
-                ELSE replace(c.column_default, '::' || c.data_type, '') 
-            END AS default_value
-        FROM
-            information_schema.columns c 	
-            LEFT JOIN information_schema.constraint_column_usage ccu ON 
-                c.table_catalog = ccu.table_catalog 
-                AND c.table_schema = ccu.table_schema
-                AND c.table_name = ccu.table_name
-                AND c.column_name = ccu.column_name
-            LEFT JOIN information_schema.table_constraints tc ON
-                c.table_catalog = tc.table_catalog
-                AND c.table_schema = tc.table_schema
-                AND c.table_name = tc.table_name
-                AND ccu.constraint_name = tc.constraint_name
-            LEFT JOIN information_schema.check_constraints cc ON
-                tc.constraint_catalog = cc.constraint_catalog 
-                AND tc.constraint_schema = cc.constraint_schema
-                AND tc.constraint_name = cc.constraint_name 
-            LEFT JOIN geom_column_info gci ON 
-                c.table_schema = gci.table_schema
-                AND c.table_name = gci.table_name
-                AND c.column_name = gci.column_name
-        WHERE
-            c.table_schema = :layer_schema_name
-            and c.table_name = :layer_table_name;
+            END                                                         AS l_values,
+            CASE
+                WHEN c.typname = 'varchar' AND c.column_default IS NOT NULL
+                THEN regexp_replace(c.column_default, '^''(.*)''::[a-z ]+$', '\1')
+                ELSE regexp_replace(c.column_default, '::[a-z ]+$', '')
+            END                                                         AS default_value
+        FROM cols c
+        LEFT JOIN cons k
+            ON k.table_oid = c.table_oid
+            AND k.attnum    = c.attnum
+        ORDER BY c.attnum, k.conname;
     """)
 
     params = {
