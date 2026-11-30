@@ -944,7 +944,7 @@ def build_obs_layer_where(postdata):
         conditions.append("o.date_max <= :date_max")
         params["date_max"] = date.fromisoformat(postdata["date_max"])
 
-    #if postdata["altitude_min"] is not None:
+    if postdata["altitude_min"] is not None:
         conditions.append("o.altitude_min >= :altitude_min")
         params["altitude_min"] = int(postdata["altitude_min"])
 
@@ -1110,7 +1110,7 @@ def getObsLayerStyle(restitution_type, scale, query, params):
             SELECT 
                 {}
             FROM ({}) a
-        """.format(bornes_query, query, params)
+        """.format(bornes_query, query)
         #""".format(bornes_query, query)
         
         
